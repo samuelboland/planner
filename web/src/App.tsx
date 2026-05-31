@@ -148,7 +148,7 @@ export default function App() {
                   <Plus />
                   <span className="hidden sm:inline">New task</span>
                 </Button>
-                <DropdownMenu>
+                <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" size="icon" aria-label="Project actions">
                       <MoreHorizontal />
