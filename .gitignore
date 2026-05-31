@@ -8,3 +8,7 @@ data/
 *.db
 *.db-shm
 *.db-wal
+
+# tooling / test artifacts
+.playwright-mcp/
+planner-*.png

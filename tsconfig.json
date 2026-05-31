@@ -19,6 +19,7 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["web/src/*"],
+      "@shared": ["shared/index.ts"],
       "@shared/*": ["shared/*"]
     }
   },
