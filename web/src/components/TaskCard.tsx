@@ -41,7 +41,7 @@ export function TaskCard({
         >
           {task.title}
         </p>
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
             <Button
               variant="ghost"
