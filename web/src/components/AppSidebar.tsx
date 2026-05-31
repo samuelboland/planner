@@ -8,6 +8,12 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "./ThemeToggle";
 
+/**
+ * Sidebar contents, used in two shells:
+ *  - desktop: a fixed left rail (>= md)
+ *  - mobile: inside a slide-in drawer
+ * `onNavigate` lets the mobile drawer close itself after a selection.
+ */
 export function AppSidebar({
   projects,
   selectedId,
@@ -16,6 +22,7 @@ export function AppSidebar({
   includeArchived,
   onToggleArchived,
   loading,
+  onNavigate,
 }: {
   projects: Project[];
   selectedId: string | null;
@@ -24,9 +31,15 @@ export function AppSidebar({
   includeArchived: boolean;
   onToggleArchived: (value: boolean) => void;
   loading: boolean;
+  onNavigate?: () => void;
 }) {
+  const select = (id: string) => {
+    onSelect(id);
+    onNavigate?.();
+  };
+
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center justify-between gap-2 p-4">
         <div className="flex items-center gap-2 font-semibold">
           <LayoutGrid className="size-5" />
@@ -42,8 +55,11 @@ export function AppSidebar({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6"
-          onClick={onNewProject}
+          className="size-8"
+          onClick={() => {
+            onNewProject();
+            onNavigate?.();
+          }}
           aria-label="New project"
         >
           <Plus />
@@ -55,9 +71,9 @@ export function AppSidebar({
             <button
               key={p.id}
               type="button"
-              onClick={() => onSelect(p.id)}
+              onClick={() => select(p.id)}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors",
+                "flex min-h-10 items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors",
                 p.id === selectedId
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : "hover:bg-sidebar-accent/50",
@@ -75,9 +91,7 @@ export function AppSidebar({
             </button>
           ))}
           {projects.length === 0 && !loading && (
-            <p className="px-2 py-4 text-sm text-muted-foreground">
-              No projects yet.
-            </p>
+            <p className="px-3 py-4 text-sm text-muted-foreground">No projects yet.</p>
           )}
         </div>
       </ScrollArea>
@@ -92,6 +106,6 @@ export function AppSidebar({
           Show archived
         </Label>
       </div>
-    </aside>
+    </div>
   );
 }
