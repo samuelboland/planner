@@ -10,6 +10,7 @@ import {
   moveTaskSchema,
   prioritySchema,
   taskStatusSchema,
+  updateLabelSchema,
   updateProjectSchema,
   updateTaskSchema,
 } from "../../shared/index";
@@ -286,5 +287,33 @@ export function registerPlannerTools(server: McpServer): void {
       },
     },
     wrap(({ taskId, labelIds }) => repo.updateTask(taskId, { labelIds })),
+  );
+
+  server.registerTool(
+    "update_label",
+    {
+      title: "Update label",
+      description:
+        "Rename a label and/or change its color. color is a 6-digit hex (e.g. #3b82f6). Names are unique. Only provided fields change; the new name/color applies everywhere the label is used.",
+      inputSchema: {
+        labelId: z.string().describe("Label id to update, e.g. lbl_xxx"),
+        ...updateLabelSchema.shape,
+      },
+    },
+    wrap(({ labelId, ...rest }) => repo.updateLabel(labelId, rest)),
+  );
+
+  server.registerTool(
+    "delete_label",
+    {
+      title: "Delete label",
+      description:
+        "Permanently delete a label. It is removed from every task currently carrying it (the tasks themselves are kept). This cannot be undone.",
+      inputSchema: { labelId: z.string().describe("Label id to delete") },
+    },
+    wrap(({ labelId }) => {
+      repo.deleteLabel(labelId);
+      return { deleted: labelId };
+    }),
   );
 }
