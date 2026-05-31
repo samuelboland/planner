@@ -2,6 +2,7 @@ import {
   Archive,
   ArchiveRestore,
   FolderPlus,
+  Menu,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -11,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Project, Task, TaskStatus } from "@shared";
 import { AppSidebar } from "@/components/AppSidebar";
 import { Board } from "@/components/Board";
+import { MobileDrawer } from "@/components/MobileDrawer";
 import { ProjectDialog } from "@/components/ProjectDialog";
 import { TaskDialog } from "@/components/TaskDialog";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,7 @@ import {
 export default function App() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileNav, setMobileNav] = useState(false);
   const [projectDialog, setProjectDialog] = useState<{
     open: boolean;
     project: Project | null;
@@ -89,24 +92,44 @@ export default function App() {
     deleteProject.mutate(selected.id);
   };
 
+  const sidebar = (onNavigate?: () => void) => (
+    <AppSidebar
+      projects={projects}
+      selectedId={selectedId}
+      onSelect={setSelectedId}
+      onNewProject={() => setProjectDialog({ open: true, project: null })}
+      includeArchived={includeArchived}
+      onToggleArchived={setIncludeArchived}
+      loading={projectsQuery.isLoading}
+      onNavigate={onNavigate}
+    />
+  );
+
   return (
     <div className="flex h-screen overflow-hidden">
-      <AppSidebar
-        projects={projects}
-        selectedId={selectedId}
-        onSelect={setSelectedId}
-        onNewProject={() => setProjectDialog({ open: true, project: null })}
-        includeArchived={includeArchived}
-        onToggleArchived={setIncludeArchived}
-        loading={projectsQuery.isLoading}
-      />
+      {/* Desktop rail */}
+      <aside className="hidden w-64 shrink-0 border-r md:block">{sidebar()}</aside>
+
+      {/* Mobile slide-in drawer */}
+      <MobileDrawer open={mobileNav} onClose={() => setMobileNav(false)}>
+        {sidebar(() => setMobileNav(false))}
+      </MobileDrawer>
 
       <main className="flex flex-1 flex-col overflow-hidden">
         {selected ? (
           <>
-            <header className="flex items-center justify-between gap-4 border-b px-5 py-3">
-              <div className="min-w-0">
-                <h1 className="truncate text-lg font-semibold">
+            <header className="flex items-center gap-2 border-b px-3 py-2.5 md:px-5 md:py-3">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 md:hidden"
+                onClick={() => setMobileNav(true)}
+                aria-label="Open menu"
+              >
+                <Menu />
+              </Button>
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-base font-semibold md:text-lg">
                   {selected.name}
                   {selected.status === "archived" && (
                     <span className="ml-2 align-middle text-sm font-normal text-muted-foreground">
@@ -115,15 +138,15 @@ export default function App() {
                   )}
                 </h1>
                 {selected.description && (
-                  <p className="truncate text-sm text-muted-foreground">
+                  <p className="hidden truncate text-sm text-muted-foreground sm:block">
                     {selected.description}
                   </p>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Button onClick={() => openNewTask("backlog")}>
+                <Button onClick={() => openNewTask("backlog")} className="px-3">
                   <Plus />
-                  New task
+                  <span className="hidden sm:inline">New task</span>
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -171,27 +194,38 @@ export default function App() {
             </div>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 text-center">
-            <FolderPlus className="size-10 text-muted-foreground" />
-            <div>
-              <p className="font-medium">No project selected</p>
-              <p className="text-sm text-muted-foreground">
-                Create a project to start tracking tasks.
-              </p>
+          <>
+            <header className="flex items-center gap-2 border-b px-3 py-2.5 md:hidden">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setMobileNav(true)}
+                aria-label="Open menu"
+              >
+                <Menu />
+              </Button>
+              <span className="font-semibold">Planner</span>
+            </header>
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+              <FolderPlus className="size-10 text-muted-foreground" />
+              <div>
+                <p className="font-medium">No project selected</p>
+                <p className="text-sm text-muted-foreground">
+                  Create a project to start tracking tasks.
+                </p>
+              </div>
+              <Button onClick={() => setProjectDialog({ open: true, project: null })}>
+                <Plus />
+                New project
+              </Button>
             </div>
-            <Button onClick={() => setProjectDialog({ open: true, project: null })}>
-              <Plus />
-              New project
-            </Button>
-          </div>
+          </>
         )}
       </main>
 
       <ProjectDialog
         open={projectDialog.open}
-        onOpenChange={(open) =>
-          setProjectDialog((s) => ({ ...s, open }))
-        }
+        onOpenChange={(open) => setProjectDialog((s) => ({ ...s, open }))}
         project={projectDialog.project}
       />
 
