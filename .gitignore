@@ -12,3 +12,6 @@ data/
 # tooling / test artifacts
 .playwright-mcp/
 planner-*.png
+
+# screenshot verification artifacts (root)
+*.png
