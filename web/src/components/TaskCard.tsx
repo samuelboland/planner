@@ -30,12 +30,12 @@ export function TaskCard({
   return (
     <Card
       onClick={() => onEdit(task)}
-      className="cursor-pointer gap-2 rounded-lg p-3 shadow-xs transition-colors hover:border-ring/60"
+      className="cursor-pointer gap-2 rounded-lg p-3 shadow-xs transition-colors hover:border-ring/60 active:bg-accent/40"
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-1">
         <p
           className={cn(
-            "text-sm font-medium leading-snug",
+            "py-0.5 text-sm font-medium leading-snug",
             muted && "text-muted-foreground line-through",
           )}
         >
@@ -46,7 +46,7 @@ export function TaskCard({
             <Button
               variant="ghost"
               size="icon"
-              className="-mr-1 -mt-1 size-6 shrink-0 text-muted-foreground"
+              className="-mr-1.5 -mt-1 size-8 shrink-0 text-muted-foreground"
               aria-label="Task actions"
             >
               <MoreHorizontal />
