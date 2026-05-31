@@ -37,11 +37,16 @@ export function Board({
   }, [tasks]);
 
   return (
-    <div className="flex h-full gap-4 overflow-x-auto p-4">
+    // Mobile: each column ~85vw and snap-scrolls (swipe between columns).
+    // Desktop (md+): fixed 18rem columns, free horizontal scroll.
+    <div className="flex h-full snap-x snap-mandatory gap-3 overflow-x-auto p-3 md:snap-none md:gap-4 md:p-4">
       {STATUS_COLUMNS.map((status) => {
         const items = columns[status];
         return (
-          <section key={status} className="flex w-72 shrink-0 flex-col gap-2">
+          <section
+            key={status}
+            className="flex w-[85vw] max-w-[20rem] shrink-0 snap-center flex-col gap-2 md:w-72 md:max-w-none md:snap-align-none"
+          >
             <div className="flex items-center justify-between px-1">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <span className={cn("size-2 rounded-full", STATUS_ACCENT[status])} />
@@ -51,7 +56,7 @@ export function Board({
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-6 text-muted-foreground"
+                className="size-8 text-muted-foreground"
                 onClick={() => onNewTask(status)}
                 aria-label={`New task in ${statusLabel(status)}`}
               >
