@@ -2,12 +2,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ZodError } from "zod";
 import {
-  PRIORITIES,
-  TASK_STATUSES,
   createLabelSchema,
   createProjectSchema,
   createTaskSchema,
-  moveTaskSchema,
   prioritySchema,
   taskStatusSchema,
   updateLabelSchema,
@@ -46,9 +43,6 @@ function wrap(fn: (args: any) => unknown) {
     }
   };
 }
-
-const STATUS_LIST = TASK_STATUSES.join(", ");
-const PRIORITY_LIST = PRIORITIES.join(", ");
 
 export function registerPlannerTools(server: McpServer): void {
   // --- Projects ------------------------------------------------------------
@@ -99,7 +93,7 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "Update project",
       description:
-        "Update a project's name, description, or status. status is one of: active, archived. Only provided fields change.",
+        "Update a project's name, description, or status. Only provided fields change.",
       inputSchema: {
         projectId: z.string().describe("Project id to update"),
         ...updateProjectSchema.shape,
@@ -129,10 +123,9 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "List / search tasks",
       description:
-        `List tasks with optional filters. Returns tasks ordered by board position. ` +
-        `status is one of: ${STATUS_LIST}. priority is one of: ${PRIORITY_LIST}. ` +
+        `List tasks with optional filters, ordered by board position. ` +
         `parentId="root" returns only top-level tasks; parentId=<taskId> returns that task's subtasks. ` +
-        `q does a case-insensitive substring search over title and description.`,
+        `q is a case-insensitive substring search over title and description.`,
       inputSchema: {
         projectId: z.string().optional().describe("Restrict to one project"),
         status: taskStatusSchema.optional(),
@@ -154,41 +147,12 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "Create task",
       description:
-        `Create a task in a project. status defaults to "backlog" (one of: ${STATUS_LIST}). ` +
-        `priority defaults to "none" (one of: ${PRIORITY_LIST}). ` +
-        `Set parentId to make this a subtask of another (top-level) task in the same project. ` +
+        `Create a task in a project. status defaults to "backlog", priority to "none". ` +
+        `Set parentId to nest this as a subtask of a top-level task in the same project. ` +
         `labelIds must reference existing labels (see list_labels / create_label).`,
       inputSchema: createTaskSchema.shape,
     },
     wrap((input) => repo.createTask(input)),
-  );
-
-  server.registerTool(
-    "create_subtask",
-    {
-      title: "Create subtask",
-      description:
-        "Convenience for creating a subtask under an existing top-level task. The subtask inherits the parent's project automatically.",
-      inputSchema: {
-        parentTaskId: z.string().describe("Top-level task id to nest under"),
-        title: z.string().min(1).max(500),
-        description: z.string().optional(),
-        status: taskStatusSchema.optional(),
-        priority: prioritySchema.optional(),
-      },
-    },
-    wrap(({ parentTaskId, title, description, status, priority }) => {
-      const parent = repo.getTask(parentTaskId);
-      if (!parent) throw new RepositoryError("not_found", `task '${parentTaskId}' not found`);
-      return repo.createTask({
-        projectId: parent.projectId,
-        parentId: parentTaskId,
-        title,
-        description,
-        status,
-        priority,
-      });
-    }),
   );
 
   server.registerTool(
@@ -211,31 +175,17 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "Update task",
       description:
-        `Update any fields of a task. status one of: ${STATUS_LIST}; priority one of: ${PRIORITY_LIST}. ` +
-        `Setting status to done/cancelled stamps completedAt automatically; moving back to an open status clears it. ` +
+        `Update any fields of a task; only provided fields change. ` +
+        `Setting status to done/cancelled stamps completedAt automatically; reopening clears it. ` +
+        `Change status to move between board columns and position to reorder within a column. ` +
         `Set parentId to null to promote a subtask to top-level, or to a task id to nest it. ` +
-        `labelIds REPLACES the full label set on the task. Only provided fields change.`,
+        `labelIds REPLACES the full label set on the task (pass [] to clear).`,
       inputSchema: {
         taskId: z.string().describe("Task id to update"),
         ...updateTaskSchema.shape,
       },
     },
     wrap(({ taskId, ...rest }) => repo.updateTask(taskId, rest)),
-  );
-
-  server.registerTool(
-    "move_task",
-    {
-      title: "Move task",
-      description:
-        `Move a task to a different status column and/or reorder it. ` +
-        `If position is omitted, the task is appended to the end of the target column. status one of: ${STATUS_LIST}.`,
-      inputSchema: {
-        taskId: z.string().describe("Task id to move"),
-        ...moveTaskSchema.shape,
-      },
-    },
-    wrap(({ taskId, status, position }) => repo.moveTask(taskId, { status, position })),
   );
 
   server.registerTool(
@@ -276,25 +226,11 @@ export function registerPlannerTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "set_task_labels",
-    {
-      title: "Set task labels",
-      description:
-        "Replace the complete set of labels on a task. Pass an empty array to clear all labels. Every id must reference an existing label.",
-      inputSchema: {
-        taskId: z.string().describe("Task id"),
-        labelIds: z.array(z.string()).describe("Full set of label ids to apply"),
-      },
-    },
-    wrap(({ taskId, labelIds }) => repo.updateTask(taskId, { labelIds })),
-  );
-
-  server.registerTool(
     "update_label",
     {
       title: "Update label",
       description:
-        "Rename a label and/or change its color. color is a 6-digit hex (e.g. #3b82f6). Names are unique. Only provided fields change; the new name/color applies everywhere the label is used.",
+        "Rename a label and/or change its color. Names are unique. Only provided fields change; the change applies everywhere the label is used.",
       inputSchema: {
         labelId: z.string().describe("Label id to update, e.g. lbl_xxx"),
         ...updateLabelSchema.shape,
