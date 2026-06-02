@@ -332,6 +332,12 @@ export function listTasks(query: TaskQuery = {}): Task[] {
     );
     params.push(query.labelId);
   }
+  if (query.label) {
+    where.push(
+      "id IN (SELECT tl.task_id FROM task_labels tl JOIN labels l ON l.id = tl.label_id WHERE LOWER(l.name) = LOWER(?))",
+    );
+    params.push(query.label);
+  }
   if (query.q) {
     where.push("(title LIKE ? OR description LIKE ?)");
     const like = `%${query.q}%`;

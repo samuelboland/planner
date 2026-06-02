@@ -129,6 +129,8 @@ export const taskQuerySchema = z.object({
   /** Filter by parent. Use "root" to return only top-level tasks. */
   parentId: z.union([z.string(), z.literal("root")]).optional(),
   labelId: z.string().optional(),
+  /** Filter by label name (case-insensitive); convenience for labelId. */
+  label: z.string().optional(),
   /** Free-text match over title + description. */
   q: z.string().optional(),
   limit: z.number().int().positive().max(500).optional(),
