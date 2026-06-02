@@ -11,6 +11,7 @@ import {
   updateProjectSchema,
   updateTaskSchema,
 } from "../../shared/index";
+import type { Project, Task } from "../../shared/index";
 import * as repo from "../repository";
 import { RepositoryError } from "../repository";
 
@@ -19,29 +20,90 @@ type ToolResult = {
   isError?: boolean;
 };
 
-/** Wrap a (synchronous) repository call into an MCP tool result, turning
- *  errors into a readable `isError` payload rather than crashing the server. */
+/** Turn a thrown error into a readable `isError` payload rather than
+ *  crashing the server. */
+function formatError(err: unknown): ToolResult {
+  let message: string;
+  if (err instanceof RepositoryError) {
+    message = `${err.code}: ${err.message}`;
+  } else if (err instanceof ZodError) {
+    message = `validation error: ${err.issues
+      .map((i) => `${i.path.join(".") || "(root)"} — ${i.message}`)
+      .join("; ")}`;
+  } else {
+    message = `error: ${(err as Error).message}`;
+  }
+  return { content: [{ type: "text", text: message }], isError: true };
+}
+
+/** Serialize a success payload as COMPACT JSON (no pretty-print whitespace).
+ *  The JSON stays in content[0] so content[0]-parsing clients keep working;
+ *  an optional human-readable `note` (e.g. a truncation hint) trails it. */
+function ok(data: unknown, note?: string): ToolResult {
+  const content: ToolResult["content"] = [
+    { type: "text", text: JSON.stringify(data) },
+  ];
+  if (note) content.push({ type: "text", text: note });
+  return { content };
+}
+
+/** Wrap a (synchronous) repository call into an MCP tool result. */
 function wrap(fn: (args: any) => unknown) {
   return async (args: any): Promise<ToolResult> => {
     try {
-      const data = fn(args);
-      return {
-        content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
-      };
+      return ok(fn(args));
     } catch (err) {
-      let message: string;
-      if (err instanceof RepositoryError) {
-        message = `${err.code}: ${err.message}`;
-      } else if (err instanceof ZodError) {
-        message = `validation error: ${err.issues
-          .map((i) => `${i.path.join(".") || "(root)"} — ${i.message}`)
-          .join("; ")}`;
-      } else {
-        message = `error: ${(err as Error).message}`;
-      }
-      return { content: [{ type: "text", text: message }], isError: true };
+      return formatError(err);
     }
   };
+}
+
+// --- Lean projections for list/search results ------------------------------
+// List tools return compact summaries; callers fetch the full record (with
+// full description, timestamps, board position, label colors) via get_task /
+// get_project. This is the single biggest token lever — a task list row drops
+// from ~185 to ~45 tokens — without removing any capability.
+
+const TASK_LIST_DEFAULT = 50;
+const DESC_PREVIEW = 140;
+
+/** Strip keys whose value is undefined so compact JSON stays compact. */
+function pruned<T extends Record<string, unknown>>(o: T): T {
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o;
+}
+
+function preview(s: string | null): string | undefined {
+  if (!s) return undefined;
+  return s.length > DESC_PREVIEW ? `${s.slice(0, DESC_PREVIEW)}…` : s;
+}
+
+/** Compact task summary. Labels are names only — call list_labels for ids. */
+function leanTask(t: Task) {
+  return pruned({
+    id: t.id,
+    projectId: t.projectId,
+    parentId: t.parentId ?? undefined,
+    title: t.title,
+    status: t.status,
+    priority: t.priority === "none" ? undefined : t.priority,
+    labels: t.labels.length ? t.labels.map((l) => l.name) : undefined,
+    subtasks: t.subtaskCount
+      ? `${t.completedSubtaskCount}/${t.subtaskCount}`
+      : undefined,
+    description: preview(t.description),
+  });
+}
+
+function leanProject(p: Project) {
+  return pruned({
+    id: p.id,
+    name: p.name,
+    status: p.status,
+    taskCount: p.taskCount,
+    openTaskCount: p.openTaskCount,
+    description: preview(p.description),
+  });
 }
 
 export function registerPlannerTools(server: McpServer): void {
@@ -52,7 +114,7 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "List projects",
       description:
-        "List projects with task counts. By default returns only active projects; set includeArchived to also include archived ones. Use the returned project `id` (e.g. proj_xxx) for task operations.",
+        "List projects with task counts (compact summaries; use get_project for a project's full detail). By default returns only active projects; set includeArchived to also include archived ones. Use the returned project `id` (e.g. proj_xxx) for task operations.",
       inputSchema: {
         includeArchived: z
           .boolean()
@@ -60,7 +122,9 @@ export function registerPlannerTools(server: McpServer): void {
           .describe("Include archived projects (default false)"),
       },
     },
-    wrap(({ includeArchived }) => repo.listProjects({ includeArchived })),
+    wrap(({ includeArchived }) =>
+      repo.listProjects({ includeArchived }).map(leanProject),
+    ),
   );
 
   server.registerTool(
@@ -123,7 +187,9 @@ export function registerPlannerTools(server: McpServer): void {
     {
       title: "List / search tasks",
       description:
-        `List tasks with optional filters, ordered by board position. ` +
+        `List/search tasks with optional filters, ordered by board position. ` +
+        `Returns compact summaries — call get_task for a task's full detail (description, timestamps, position). ` +
+        `Defaults to the first ${TASK_LIST_DEFAULT} matches; pass limit (max 500) to widen. ` +
         `parentId="root" returns only top-level tasks; parentId=<taskId> returns that task's subtasks. ` +
         `q is a case-insensitive substring search over title and description.`,
       inputSchema: {
@@ -139,7 +205,22 @@ export function registerPlannerTools(server: McpServer): void {
         limit: z.number().int().positive().max(500).optional(),
       },
     },
-    wrap((q) => repo.listTasks(q)),
+    async ({ limit, ...filters }) => {
+      try {
+        const effective = limit ?? TASK_LIST_DEFAULT;
+        // Fetch one extra row so we can honestly flag (not silently hide)
+        // when more tasks match than we return.
+        const rows = repo.listTasks({ ...filters, limit: effective + 1 });
+        const truncated = rows.length > effective;
+        const page = (truncated ? rows.slice(0, effective) : rows).map(leanTask);
+        const note = truncated
+          ? `Showing the first ${effective} matching tasks (more exist). Narrow with filters (projectId, status, priority, labelId, q) or raise \`limit\` (max 500); use get_task for one task's full detail.`
+          : undefined;
+        return ok(page, note);
+      } catch (err) {
+        return formatError(err);
+      }
+    },
   );
 
   server.registerTool(
@@ -166,7 +247,10 @@ export function registerPlannerTools(server: McpServer): void {
     wrap(({ taskId }) => {
       const task = repo.getTask(taskId);
       if (!task) throw new RepositoryError("not_found", `task '${taskId}' not found`);
-      return { ...task, subtasks: repo.listTasks({ parentId: taskId }) };
+      return {
+        ...task,
+        subtasks: repo.listTasks({ parentId: taskId }).map(leanTask),
+      };
     }),
   );
 
@@ -177,7 +261,8 @@ export function registerPlannerTools(server: McpServer): void {
       description:
         `Update any fields of a task; only provided fields change. ` +
         `Setting status to done/cancelled stamps completedAt automatically; reopening clears it. ` +
-        `Change status to move between board columns and position to reorder within a column. ` +
+        `Change status to move between board columns; to reorder within a column set position ` +
+        `(get_task shows current positions, which the compact list/search results omit). ` +
         `Set parentId to null to promote a subtask to top-level, or to a task id to nest it. ` +
         `labelIds REPLACES the full label set on the task (pass [] to clear).`,
       inputSchema: {
