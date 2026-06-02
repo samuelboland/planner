@@ -78,11 +78,14 @@ function preview(s: string | null): string | undefined {
   return s.length > DESC_PREVIEW ? `${s.slice(0, DESC_PREVIEW)}…` : s;
 }
 
-/** Compact task summary. Labels are names only — call list_labels for ids. */
-function leanTask(t: Task) {
+/** Compact task summary. Labels are names only — call list_labels for ids.
+ *  projectId is dropped when the caller already pinned a project (it would be
+ *  the same on every row); present otherwise so cross-project rows stay
+ *  self-describing. */
+function leanTask(t: Task, opts?: { omitProjectId?: boolean }) {
   return pruned({
     id: t.id,
-    projectId: t.projectId,
+    projectId: opts?.omitProjectId ? undefined : t.projectId,
     parentId: t.parentId ?? undefined,
     title: t.title,
     status: t.status,
@@ -191,6 +194,7 @@ export function registerPlannerTools(server: McpServer): void {
         `Returns compact summaries — call get_task for a task's full detail (description, timestamps, position). ` +
         `Defaults to the first ${TASK_LIST_DEFAULT} matches; pass limit (max 500) to widen. ` +
         `parentId="root" returns only top-level tasks; parentId=<taskId> returns that task's subtasks. ` +
+        `Filter by label name (case-insensitive) via label, or by id via labelId. ` +
         `q is a case-insensitive substring search over title and description.`,
       inputSchema: {
         projectId: z.string().optional().describe("Restrict to one project"),
@@ -201,6 +205,12 @@ export function registerPlannerTools(server: McpServer): void {
           .optional()
           .describe('Parent task id, or "root" for top-level tasks only'),
         labelId: z.string().optional().describe("Only tasks carrying this label id"),
+        label: z
+          .string()
+          .optional()
+          .describe(
+            "Only tasks carrying this label NAME (case-insensitive) — avoids a list_labels id lookup",
+          ),
         q: z.string().optional().describe("Free-text search over title + description"),
         limit: z.number().int().positive().max(500).optional(),
       },
@@ -212,9 +222,13 @@ export function registerPlannerTools(server: McpServer): void {
         // when more tasks match than we return.
         const rows = repo.listTasks({ ...filters, limit: effective + 1 });
         const truncated = rows.length > effective;
-        const page = (truncated ? rows.slice(0, effective) : rows).map(leanTask);
+        // The query already pins one project → per-row projectId is redundant.
+        const omitProjectId = filters.projectId !== undefined;
+        const page = (truncated ? rows.slice(0, effective) : rows).map((t) =>
+          leanTask(t, { omitProjectId }),
+        );
         const note = truncated
-          ? `Showing the first ${effective} matching tasks (more exist). Narrow with filters (projectId, status, priority, labelId, q) or raise \`limit\` (max 500); use get_task for one task's full detail.`
+          ? `Showing the first ${effective} matching tasks (more exist). Narrow with filters (projectId, status, priority, label, labelId, q) or raise \`limit\` (max 500); use get_task for one task's full detail.`
           : undefined;
         return ok(page, note);
       } catch (err) {
@@ -249,7 +263,9 @@ export function registerPlannerTools(server: McpServer): void {
       if (!task) throw new RepositoryError("not_found", `task '${taskId}' not found`);
       return {
         ...task,
-        subtasks: repo.listTasks({ parentId: taskId }).map(leanTask),
+        subtasks: repo
+          .listTasks({ parentId: taskId })
+          .map((t) => leanTask(t, { omitProjectId: true })),
       };
     }),
   );
