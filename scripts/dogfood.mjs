@@ -1,6 +1,8 @@
-// Dogfood: drive the Planner stdio MCP server over real JSON-RPC to create a
+// Dogfood: drive the Planner stdio MCP server over real JSON-RPC to seed a
 // project tracking Planner's own build. Writes to the PRODUCTION db so it shows
 // up live in the running web app. This exercises the genuine MCP tool path.
+// Idempotent: if the project already exists it reuses it and skips seeding, so
+// re-runs don't pile up duplicate projects.
 import { spawn } from "node:child_process";
 
 const ROOT = "~/src/planner";
@@ -50,6 +52,18 @@ const call = async (name, args) => {
   }
 };
 
+// Read a project's summary back through MCP (proves the round-trip), then exit.
+async function finish(pid) {
+  const proj = await call("get_project", { projectId: pid });
+  const tasks = await call("list_tasks", { projectId: pid, parentId: "root" });
+  console.log("SUMMARY_TASKCOUNT=" + proj.taskCount);
+  console.log("SUMMARY_OPEN=" + proj.openTaskCount);
+  console.log("SUMMARY_ROOT_TASKS=" + tasks.length);
+  console.log("DONE");
+  child.kill();
+  process.exit(0);
+}
+
 async function main() {
   await rpc("initialize", {
     protocolVersion: "2024-11-05",
@@ -75,9 +89,19 @@ async function main() {
   const devops = await ensureLabel("devops", "#f97316");
   const meta = await ensureLabel("meta", "#8b5cf6");
 
-  // The project that tracks this very build
+  // The project that tracks this very build. Idempotent: reuse it if it already
+  // exists (by name) and skip seeding, so re-runs don't create duplicates.
+  const PROJECT_NAME = "Planner — build & ship";
+  const existing = (await call("list_projects", {})).find(
+    (p) => p.name === PROJECT_NAME,
+  );
+  if (existing) {
+    console.log("PROJECT_ID=" + existing.id + " (existing — skipping seed)");
+    await finish(existing.id);
+    return;
+  }
   const project = await call("create_project", {
-    name: "Planner — build & ship",
+    name: PROJECT_NAME,
     description:
       "Dogfooding: tracking Planner's own construction via its MCP API. Created by an agent over stdio JSON-RPC against the live DB.",
   });
@@ -86,6 +110,9 @@ async function main() {
 
   // Helper to make a top-level task
   const task = (t) => call("create_task", { projectId: pid, ...t });
+  // Helper to nest a subtask under a top-level task (same project, one level).
+  const subtask = (parentId, t) =>
+    call("create_task", { projectId: pid, parentId, ...t });
 
   // Backend (done) + subtasks
   const t_backend = await task({
@@ -104,7 +131,7 @@ async function main() {
     "stdio transport",
     "stateful Streamable HTTP at /mcp",
   ]) {
-    await call("create_subtask", { parentTaskId: t_backend.id, title: st, status: "done" });
+    await subtask(t_backend.id, { title: st, status: "done" });
   }
 
   // Web UI (done)
@@ -120,7 +147,7 @@ async function main() {
     "TanStack Query hooks w/ polling (live agent edits)",
     "Kanban board + task/project dialogs",
   ]) {
-    await call("create_subtask", { parentTaskId: t_web.id, title: st, status: "done" });
+    await subtask(t_web.id, { title: st, status: "done" });
   }
 
   // Deploy (done)
@@ -136,11 +163,10 @@ async function main() {
     "Traefik dynamic route planner.your-vps.example.com",
     "one-shot systemd installer script",
   ]) {
-    await call("create_subtask", { parentTaskId: t_deploy.id, title: st, status: "done" });
+    await subtask(t_deploy.id, { title: st, status: "done" });
   }
   // systemd enable is the one not-yet-done piece (needs sudo from user)
-  await call("create_subtask", {
-    parentTaskId: t_deploy.id,
+  await subtask(t_deploy.id, {
     title: "enable systemd unit (run install-systemd.sh w/ sudo)",
     status: "todo",
     priority: "medium",
@@ -187,15 +213,7 @@ async function main() {
     labelIds: [backend.id],
   });
 
-  // Read back a summary to prove it round-trips through MCP
-  const proj = await call("get_project", { projectId: pid });
-  const tasks = await call("list_tasks", { projectId: pid, parentId: "root" });
-  console.log("SUMMARY_TASKCOUNT=" + proj.taskCount);
-  console.log("SUMMARY_OPEN=" + proj.openTaskCount);
-  console.log("SUMMARY_ROOT_TASKS=" + tasks.length);
-  console.log("DONE");
-  child.kill();
-  process.exit(0);
+  await finish(pid);
 }
 
 main().catch((e) => {
