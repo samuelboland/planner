@@ -68,6 +68,7 @@ api.get("/tasks", (req, res) => {
     priority: req.query.priority,
     parentId: req.query.parentId,
     labelId: req.query.labelId,
+    label: req.query.label,
     q: req.query.q,
     limit: req.query.limit !== undefined ? Number(req.query.limit) : undefined,
   });
