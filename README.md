@@ -28,5 +28,16 @@ Projects → Tasks → Subtasks (one level), with workflow `status`
 | `npm run mcp`    | Run the MCP server over **stdio**                       |
 | `npm run seed`   | Insert a demo project                                   |
 
-See the bottom of this file (filled in once the app is complete) for MCP wiring
-and private network/`your-server.example.com` deployment.
+## MCP wiring
+
+Run the MCP server over stdio and register it with Claude Code:
+
+```bash
+# Start the stdio MCP server
+npm run mcp
+
+# Register with Claude Code (user scope, available in all projects)
+claude mcp add planner --scope user -e "PLANNER_DB=/path/to/data/planner.db" -- npx tsx server/mcp/stdio.ts
+```
+
+Or connect over HTTP by pointing your MCP client at `http://localhost:8787/mcp`.
