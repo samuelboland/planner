@@ -7,6 +7,7 @@ import {
 } from "express";
 import { ZodError } from "zod";
 import {
+  bulkCreateTasksSchema,
   bulkUpdateTasksSchema,
   createLabelSchema,
   createProjectSchema,
@@ -88,6 +89,12 @@ api.get("/tasks", (req, res) => {
 api.post("/tasks", (req, res) => {
   const input = createTaskSchema.parse(req.body);
   res.status(201).json(repo.createTask(input));
+});
+
+// Bulk create (atomic, all-or-nothing), tasks with optional nested subtasks.
+api.post("/tasks/bulk", (req, res) => {
+  const input = bulkCreateTasksSchema.parse(req.body);
+  res.status(201).json(repo.createTasksBulk(input));
 });
 
 // Bulk update (atomic, all-or-nothing). Must not be matched by /tasks/:id.

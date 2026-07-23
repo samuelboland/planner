@@ -109,6 +109,30 @@ export const bulkUpdateTasksSchema = z.object({
 });
 export type BulkUpdateTasksInput = z.infer<typeof bulkUpdateTasksSchema>;
 
+/** Fields for one task in a bulk create (projectId comes from the batch). */
+const bulkCreateTaskFields = z.object({
+  title: titleField,
+  description: descriptionField.optional(),
+  status: taskStatusSchema.optional(),
+  priority: prioritySchema.optional(),
+  labelIds: z.array(z.string()).optional(),
+});
+
+/** Bulk task create: one project, many tasks, each optionally with nested
+ *  subtasks (one level). Applied in ONE transaction — all-or-nothing. */
+export const bulkCreateTasksSchema = z.object({
+  projectId: z.string().min(1),
+  tasks: z
+    .array(
+      bulkCreateTaskFields.extend({
+        subtasks: z.array(bulkCreateTaskFields).optional(),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+export type BulkCreateTasksInput = z.infer<typeof bulkCreateTasksSchema>;
+
 /** Move/reorder a task: change status and/or drop it at a position. */
 export const moveTaskSchema = z.object({
   status: taskStatusSchema.optional(),

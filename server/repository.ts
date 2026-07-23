@@ -5,6 +5,7 @@ import {
   COMPLETED_TASK_STATUSES,
   LABEL_COLORS,
   TASK_STATUSES,
+  type BulkCreateTasksInput,
   type CreateLabelInput,
   type CreateProjectInput,
   type CreateTaskInput,
@@ -476,6 +477,50 @@ export function createTask(input: CreateTaskInput): Task {
 
   const id = create(input);
   return getTask(id)!;
+}
+
+/** Create many tasks (each optionally with one level of subtasks) in a single
+ *  project atomically: one transaction, all-or-nothing. Errors are re-thrown
+ *  with the failing item's position/title. Returns the created top-level tasks
+ *  with their subtasks attached, in input order. */
+export function createTasksBulk(input: BulkCreateTasksInput): OverviewCard[] {
+  const db = getDb();
+  const total = input.tasks.reduce(
+    (n, t) => n + 1 + (t.subtasks?.length ?? 0),
+    0,
+  );
+  if (total > 100) {
+    throw new RepositoryError(
+      "invalid",
+      `batch would create ${total} tasks (including subtasks); max 100 per call`,
+    );
+  }
+
+  const apply = db.transaction(() =>
+    input.tasks.map(({ subtasks, ...fields }, i) => {
+      try {
+        const parentId = createTask({ ...fields, projectId: input.projectId }).id;
+        for (const sub of subtasks ?? []) {
+          createTask({ ...sub, projectId: input.projectId, parentId });
+        }
+        return parentId;
+      } catch (err) {
+        if (err instanceof RepositoryError) {
+          throw new RepositoryError(
+            err.code,
+            `item ${i + 1} of ${input.tasks.length} ('${fields.title}'): ${err.message} — no tasks were created`,
+          );
+        }
+        throw err;
+      }
+    }),
+  );
+
+  // Re-fetch after the transaction so parents carry final subtask counts.
+  return apply().map((id) => ({
+    ...getTask(id)!,
+    subtasks: listTasks({ parentId: id }),
+  }));
 }
 
 export function updateTask(id: string, input: UpdateTaskInput): Task {
