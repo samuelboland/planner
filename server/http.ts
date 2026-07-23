@@ -1,3 +1,5 @@
+import * as Sentry from "@sentry/node";
+import { trace } from "@opentelemetry/api";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,6 +16,21 @@ const repoRoot = join(here, "..");
 
 export function createApp(): express.Express {
   const app = express();
+
+  // Express auto-instrumentation can't patch under tsx's ESM loader, so the
+  // http-level span is named after the matched route here instead.
+  app.use((req, res, next) => {
+    const span = trace.getActiveSpan();
+    if (span) {
+      res.on("finish", () => {
+        const route = req.route?.path ? req.baseUrl + req.route.path : req.path;
+        span.updateName(`${req.method} ${route}`);
+        span.setAttribute("http.route", route);
+      });
+    }
+    next();
+  });
+
   // Expose the MCP session header so browser-based clients can read it back.
   app.use(cors({ exposedHeaders: ["Mcp-Session-Id"] }));
   app.use(express.json({ limit: "4mb" }));
@@ -58,6 +75,7 @@ export function createApp(): express.Express {
       await transport.handleRequest(req, res, req.body);
     } catch (err) {
       console.error("[mcp] request error:", err);
+      Sentry.captureException(err);
       if (!res.headersSent) {
         res.status(500).json({
           jsonrpc: "2.0",

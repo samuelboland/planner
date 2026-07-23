@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import {
   Router,
   type NextFunction,
@@ -175,5 +176,6 @@ export function apiErrorHandler(
     return;
   }
   console.error("[api] unhandled error:", err);
+  Sentry.captureException(err);
   res.status(500).json({ error: "internal_error", message: "Internal server error" });
 }

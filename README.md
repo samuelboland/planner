@@ -41,3 +41,16 @@ claude mcp add planner --scope user -e "PLANNER_DB=/path/to/data/planner.db" -- 
 ```
 
 Or connect over HTTP by pointing your MCP client at `http://localhost:8787/mcp`.
+
+## Optional integrations
+
+Both are off by default and activate only via environment variables — no code
+or config changes needed:
+
+- **Error reporting** (Sentry protocol — Sentry, GlitchTip, Bugsink):
+  set `SENTRY_DSN`. Unhandled errors in the REST API and MCP endpoint are
+  captured; nothing is sent when unset.
+- **Tracing** (OpenTelemetry → any OTLP collector — SigNoz, Jaeger, Tempo):
+  set `OTEL_EXPORTER_OTLP_ENDPOINT` (e.g. `http://localhost:4318`), and
+  optionally `OTEL_SERVICE_NAME` (default `planner`). HTTP spans are named
+  after the matched Express route.

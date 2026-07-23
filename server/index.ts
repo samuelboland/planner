@@ -1,3 +1,5 @@
+import "./instrument";
+import "./otel";
 import { resolveDbPath } from "./db";
 import { createApp } from "./http";
 
