@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ZodError } from "zod";
 import {
+  bulkCreateTasksSchema,
   bulkUpdateTasksSchema,
   createLabelSchema,
   createProjectSchema,
@@ -317,6 +318,29 @@ export function registerPlannerTools(server: McpServer): void {
       inputSchema: createTaskSchema.shape,
     },
     wrap((input) => repo.createTask(input)),
+  );
+
+  server.registerTool(
+    "create_tasks",
+    {
+      title: "Bulk create tasks",
+      description:
+        `Create many tasks in one project in ONE atomic call (max 100 including subtasks) — ` +
+        `all-or-nothing: if any item fails, nothing is created and the error names the failing ` +
+        `item. Each item takes the same fields as create_task (minus projectId) plus an optional ` +
+        `subtasks array of the same shape (one level — subtasks cannot nest). Ideal for laying ` +
+        `out a plan without per-task round-trips. Returns compact summaries with generated ids, ` +
+        `subtasks nested.`,
+      inputSchema: bulkCreateTasksSchema.shape,
+    },
+    wrap((input) =>
+      repo.createTasksBulk(input).map((card) => ({
+        ...leanTask(card, { omitProjectId: true }),
+        subtasks: card.subtasks.length
+          ? card.subtasks.map((s) => leanOverviewSubtask(s))
+          : undefined,
+      })),
+    ),
   );
 
   server.registerTool(
