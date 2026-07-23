@@ -4,6 +4,7 @@ import { newLabelId, newProjectId, newTaskId } from "./ids";
 import {
   COMPLETED_TASK_STATUSES,
   LABEL_COLORS,
+  TASK_STATUSES,
   type CreateLabelInput,
   type CreateProjectInput,
   type CreateTaskInput,
@@ -293,6 +294,71 @@ export function updateProject(
   return mapProject(projectRow(db, id)!);
 }
 
+// --- Whole-project overview ------------------------------------------------
+
+/** A top-level task with its subtasks attached. A hoisted orphan (open subtask
+ *  of a hidden completed parent) also appears as a card, with parentId set. */
+export interface OverviewCard extends Task {
+  subtasks: Task[];
+}
+
+/** A board column: its cards, or — for done/cancelled when completed tasks are
+ *  excluded — just the number of top-level tasks hidden from view. */
+export type OverviewColumn = OverviewCard[] | { count: number };
+
+export interface ProjectOverview {
+  project: Project;
+  board: Record<TaskStatus, OverviewColumn>;
+}
+
+/** One-call board view: every task of a project grouped by status column (in
+ *  position order) with subtasks nested under their parent. Unless
+ *  includeCompleted is set, the done/cancelled columns collapse to a count and
+ *  any OPEN subtask of a completed parent is hoisted into its own status
+ *  column (so no outstanding work is ever hidden). */
+export function getProjectOverview(
+  projectId: string,
+  opts?: { includeCompleted?: boolean },
+): ProjectOverview {
+  const project = getProject(projectId);
+  if (!project) throw notFound("project", projectId);
+  const includeCompleted = opts?.includeCompleted ?? false;
+
+  const all = listTasks({ projectId });
+  const subtasksByParent = new Map<string, Task[]>();
+  for (const t of all) {
+    if (t.parentId === null) continue;
+    const arr = subtasksByParent.get(t.parentId) ?? [];
+    arr.push(t);
+    subtasksByParent.set(t.parentId, arr);
+  }
+
+  const board = {} as Record<TaskStatus, OverviewColumn>;
+  for (const status of TASK_STATUSES) {
+    const cards = all
+      .filter((t) => t.parentId === null && t.status === status)
+      .map((t) => ({ ...t, subtasks: subtasksByParent.get(t.id) ?? [] }));
+    board[status] =
+      !includeCompleted && COMPLETED_TASK_STATUSES.includes(status)
+        ? { count: cards.length }
+        : cards;
+  }
+
+  if (!includeCompleted) {
+    const byId = new Map(all.map((t) => [t.id, t]));
+    for (const t of all) {
+      if (t.parentId === null) continue;
+      if (COMPLETED_TASK_STATUSES.includes(t.status)) continue;
+      const parent = byId.get(t.parentId);
+      if (parent && COMPLETED_TASK_STATUSES.includes(parent.status)) {
+        (board[t.status] as OverviewCard[]).push({ ...t, subtasks: [] });
+      }
+    }
+  }
+
+  return { project, board };
+}
+
 export function deleteProject(id: string): void {
   const db = getDb();
   const info = db.prepare(`DELETE FROM projects WHERE id = ?`).run(id);
@@ -497,6 +563,31 @@ export function updateTask(id: string, input: UpdateTaskInput): Task {
 
   apply(input);
   return getTask(id)!;
+}
+
+/** Apply many task updates atomically: one transaction, all-or-nothing. On
+ *  failure the error is re-thrown with the failing item's position and id so
+ *  callers can report exactly what stopped the batch. */
+export function updateTasksBulk(
+  items: Array<{ taskId: string } & UpdateTaskInput>,
+): Task[] {
+  const db = getDb();
+  const apply = db.transaction(() =>
+    items.map(({ taskId, ...rest }, i) => {
+      try {
+        return updateTask(taskId, rest);
+      } catch (err) {
+        if (err instanceof RepositoryError) {
+          throw new RepositoryError(
+            err.code,
+            `item ${i + 1} of ${items.length} (${taskId}): ${err.message} — no changes were applied`,
+          );
+        }
+        throw err;
+      }
+    }),
+  );
+  return apply();
 }
 
 export function moveTask(id: string, input: MoveTaskInput): Task {

@@ -99,6 +99,16 @@ export const updateTaskSchema = z
   .partial();
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
+/** Bulk task update: items are applied in order inside ONE transaction —
+ *  all-or-nothing. Each item is a taskId plus the same fields as updateTask. */
+export const bulkUpdateTasksSchema = z.object({
+  updates: z
+    .array(z.object({ taskId: z.string().min(1), ...updateTaskSchema.shape }))
+    .min(1)
+    .max(100),
+});
+export type BulkUpdateTasksInput = z.infer<typeof bulkUpdateTasksSchema>;
+
 /** Move/reorder a task: change status and/or drop it at a position. */
 export const moveTaskSchema = z.object({
   status: taskStatusSchema.optional(),

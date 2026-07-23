@@ -10,9 +10,10 @@ export function buildMcpServer(): McpServer {
       instructions:
         "Planner is a lightweight SQLite-backed project manager: projects contain tasks, tasks " +
         "may have one level of subtasks, and tasks carry labels. Typical flow: list_projects to " +
-        "find a project id, list_tasks to inspect work, then create_task / update_task to change " +
-        "it. Marking a task done or cancelled stamps its completion time automatically. Ids look " +
-        "like proj_xxx, task_xxx, lbl_xxx.",
+        "find a project id, get_project_overview for its whole board in one call, then " +
+        "create_task / update_task (or update_tasks for atomic batches) to change work. Marking " +
+        "a task done or cancelled stamps its completion time automatically. Ids look like " +
+        "proj_xxx, task_xxx, lbl_xxx.",
     },
   );
   registerPlannerTools(server);

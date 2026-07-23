@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ZodError } from "zod";
 import {
+  bulkUpdateTasksSchema,
   createLabelSchema,
   createProjectSchema,
   createTaskSchema,
@@ -14,6 +15,7 @@ import {
 import type { Project, Task } from "../../shared/index";
 import * as repo from "../repository";
 import { RepositoryError } from "../repository";
+import type { OverviewCard, OverviewColumn } from "../repository";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -98,6 +100,38 @@ function leanTask(t: Task, opts?: { omitProjectId?: boolean }) {
   });
 }
 
+/** Overview subtask row: keeps status (it can differ from the parent's
+ *  column); drops projectId/parentId (both implied by nesting). */
+function leanOverviewSubtask(t: Task) {
+  return pruned({
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    priority: t.priority === "none" ? undefined : t.priority,
+    labels: t.labels.length ? t.labels.map((l) => l.name) : undefined,
+    description: preview(t.description),
+  });
+}
+
+/** Overview card: status is omitted (the column implies it). parentId only
+ *  survives on hoisted orphan subtasks, where it points at the hidden
+ *  completed parent. */
+function leanOverviewCard(t: OverviewCard) {
+  return pruned({
+    id: t.id,
+    parentId: t.parentId ?? undefined,
+    title: t.title,
+    priority: t.priority === "none" ? undefined : t.priority,
+    labels: t.labels.length ? t.labels.map((l) => l.name) : undefined,
+    description: preview(t.description),
+    subtasks: t.subtasks.length ? t.subtasks.map(leanOverviewSubtask) : undefined,
+  });
+}
+
+function leanOverviewColumn(col: OverviewColumn) {
+  return Array.isArray(col) ? col.map(leanOverviewCard) : col;
+}
+
 function leanProject(p: Project) {
   return pruned({
     id: p.id,
@@ -152,6 +186,41 @@ export function registerPlannerTools(server: McpServer): void {
       const p = repo.getProject(projectId);
       if (!p) throw new RepositoryError("not_found", `project '${projectId}' not found`);
       return p;
+    }),
+  );
+
+  server.registerTool(
+    "get_project_overview",
+    {
+      title: "Project overview",
+      description:
+        "Whole-project view in ONE call: the project plus all of its tasks grouped into board " +
+        "columns (backlog/todo/in_progress/done/cancelled, position order), with subtasks nested " +
+        "under their parent. Top-level rows omit status (the column implies it); nested subtasks " +
+        "carry their own. By default the done/cancelled columns collapse to {count: N} (top-level " +
+        "tasks hidden) — set includeCompleted to list them; an open subtask of a completed parent " +
+        "is always shown, hoisted into its own status column with parentId set. Rows are compact — " +
+        "use get_task for full detail.",
+      inputSchema: {
+        projectId: z.string().describe("Project id, e.g. proj_xxx"),
+        includeCompleted: z
+          .boolean()
+          .optional()
+          .describe(
+            "List tasks in the done/cancelled columns instead of collapsing them to a count (default false)",
+          ),
+      },
+    },
+    wrap(({ projectId, includeCompleted }) => {
+      const { project, board } = repo.getProjectOverview(projectId, {
+        includeCompleted,
+      });
+      return {
+        project,
+        board: Object.fromEntries(
+          Object.entries(board).map(([s, col]) => [s, leanOverviewColumn(col)]),
+        ),
+      };
     }),
   );
 
@@ -287,6 +356,23 @@ export function registerPlannerTools(server: McpServer): void {
       },
     },
     wrap(({ taskId, ...rest }) => repo.updateTask(taskId, rest)),
+  );
+
+  server.registerTool(
+    "update_tasks",
+    {
+      title: "Bulk update tasks",
+      description:
+        `Apply up to 100 task updates in ONE atomic call — all-or-nothing: if any item fails, ` +
+        `nothing is applied and the error names the failing item. Each item is a taskId plus the ` +
+        `same fields as update_task (same semantics: labelIds replaces the label set, ` +
+        `done/cancelled stamps completedAt, position/parentId move tasks). Items apply in order. ` +
+        `Returns compact summaries of the updated tasks — use get_task for full detail.`,
+      inputSchema: bulkUpdateTasksSchema.shape,
+    },
+    wrap(({ updates }) =>
+      repo.updateTasksBulk(updates).map((t) => leanTask(t)),
+    ),
   );
 
   server.registerTool(

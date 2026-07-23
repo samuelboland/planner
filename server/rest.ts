@@ -6,6 +6,7 @@ import {
 } from "express";
 import { ZodError } from "zod";
 import {
+  bulkUpdateTasksSchema,
   createLabelSchema,
   createProjectSchema,
   createTaskSchema,
@@ -52,6 +53,14 @@ api.delete("/projects/:id", (req, res) => {
   res.status(204).end();
 });
 
+api.get("/projects/:id/overview", (req, res) => {
+  res.json(
+    repo.getProjectOverview(req.params.id, {
+      includeCompleted: req.query.includeCompleted === "true",
+    }),
+  );
+});
+
 api.get("/projects/:id/tasks", (req, res) => {
   if (!repo.getProject(req.params.id)) {
     throw new RepositoryError("not_found", "project not found");
@@ -78,6 +87,12 @@ api.get("/tasks", (req, res) => {
 api.post("/tasks", (req, res) => {
   const input = createTaskSchema.parse(req.body);
   res.status(201).json(repo.createTask(input));
+});
+
+// Bulk update (atomic, all-or-nothing). Must not be matched by /tasks/:id.
+api.patch("/tasks", (req, res) => {
+  const input = bulkUpdateTasksSchema.parse(req.body);
+  res.json(repo.updateTasksBulk(input.updates));
 });
 
 api.get("/tasks/:id", (req, res) => {
