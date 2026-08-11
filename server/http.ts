@@ -40,27 +40,49 @@ export function createApp(): express.Express {
 
   // --- MCP Streamable HTTP (stateful sessions) -----------------------------
   // One transport + server per session, keyed by the Mcp-Session-Id header.
-  const transports = new Map<string, StreamableHTTPServerTransport>();
+  // lastSeen drives the idle sweep below — a client that vanishes without
+  // sending DELETE (crash, killed tab, network drop) would otherwise leak
+  // its transport + McpServer for the life of the process.
+  interface Session {
+    transport: StreamableHTTPServerTransport;
+    lastSeen: number;
+  }
+  const transports = new Map<string, Session>();
+  const SESSION_IDLE_MS = 30 * 60 * 1000;
+  const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+
+  setInterval(() => {
+    const now = Date.now();
+    for (const [sid, session] of transports) {
+      if (now - session.lastSeen > SESSION_IDLE_MS) {
+        transports.delete(sid);
+        session.transport.close().catch((err) => {
+          console.error("[mcp] error closing idle session:", err);
+        });
+      }
+    }
+  }, SWEEP_INTERVAL_MS);
 
   app.post("/mcp", async (req, res) => {
     try {
       const sessionId = req.headers["mcp-session-id"] as string | undefined;
-      let transport = sessionId ? transports.get(sessionId) : undefined;
+      let session = sessionId ? transports.get(sessionId) : undefined;
 
-      if (!transport && isInitializeRequest(req.body)) {
-        transport = new StreamableHTTPServerTransport({
+      if (!session && isInitializeRequest(req.body)) {
+        const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           onsessioninitialized: (sid) => {
-            transports.set(sid, transport!);
+            transports.set(sid, { transport, lastSeen: Date.now() });
           },
         });
         transport.onclose = () => {
-          if (transport!.sessionId) transports.delete(transport!.sessionId);
+          if (transport.sessionId) transports.delete(transport.sessionId);
         };
         await buildMcpServer().connect(transport);
+        session = { transport, lastSeen: Date.now() };
       }
 
-      if (!transport) {
+      if (!session) {
         res.status(400).json({
           jsonrpc: "2.0",
           error: {
@@ -72,7 +94,8 @@ export function createApp(): express.Express {
         return;
       }
 
-      await transport.handleRequest(req, res, req.body);
+      session.lastSeen = Date.now();
+      await session.transport.handleRequest(req, res, req.body);
     } catch (err) {
       console.error("[mcp] request error:", err);
       Sentry.captureException(err);
@@ -89,12 +112,13 @@ export function createApp(): express.Express {
   // GET = open SSE stream for server->client notifications; DELETE = end session.
   const handleSession = async (req: express.Request, res: express.Response) => {
     const sessionId = req.headers["mcp-session-id"] as string | undefined;
-    const transport = sessionId ? transports.get(sessionId) : undefined;
-    if (!transport) {
+    const session = sessionId ? transports.get(sessionId) : undefined;
+    if (!session) {
       res.status(400).send("Invalid or missing Mcp-Session-Id");
       return;
     }
-    await transport.handleRequest(req, res);
+    session.lastSeen = Date.now();
+    await session.transport.handleRequest(req, res);
   };
   app.get("/mcp", handleSession);
   app.delete("/mcp", handleSession);
