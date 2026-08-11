@@ -210,10 +210,14 @@ function deriveCompletedAt(
 }
 
 function assertLabelsExist(db: DB, labelIds: string[]): void {
-  for (const id of labelIds) {
-    const exists = db.prepare(`SELECT 1 FROM labels WHERE id = ?`).get(id);
-    if (!exists) throw new RepositoryError("invalid", `label '${id}' not found`);
-  }
+  if (labelIds.length === 0) return;
+  const ph = labelIds.map(() => "?").join(",");
+  const rows = db
+    .prepare(`SELECT id FROM labels WHERE id IN (${ph})`)
+    .all(...labelIds) as Array<{ id: string }>;
+  const found = new Set(rows.map((r) => r.id));
+  const missing = labelIds.find((id) => !found.has(id));
+  if (missing) throw new RepositoryError("invalid", `label '${missing}' not found`);
 }
 
 function setTaskLabels(db: DB, taskId: string, labelIds: string[]): void {
@@ -412,9 +416,13 @@ export function listTasks(query: TaskQuery = {}): Task[] {
   }
 
   const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const limit = query.limit ? `LIMIT ${query.limit}` : "";
+  let limitClause = "";
+  if (query.limit) {
+    limitClause = "LIMIT ?";
+    params.push(query.limit);
+  }
   const rows = db
-    .prepare(`SELECT * FROM tasks ${clause} ORDER BY position ASC, created_at ASC ${limit}`)
+    .prepare(`SELECT * FROM tasks ${clause} ORDER BY position ASC, created_at ASC ${limitClause}`)
     .all(...params) as TaskRow[];
   return hydrateTasks(db, rows);
 }
